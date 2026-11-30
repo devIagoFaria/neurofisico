@@ -41,50 +41,65 @@ class AppointmentCalendarWidget extends FullCalendarWidget
         $startDate = Carbon::parse($fetchInfo['start'])->toDateString();
         $endDate = Carbon::parse($fetchInfo['end'])->toDateString();
 
-        // Get the logged-in user's ID and role
         $authUser = Auth::user();
-        $doctorId = null;
-        $patientId = null;
-
-        if ($authUser && in_array('doctor', $authUser->roles->pluck('name')->toArray())) {
-            $doctor = Doctor::where('user_id', $authUser->id)->first();
-            if ($doctor) {
-                $doctorId = $doctor->id;
-            }
-        } elseif ($authUser && in_array('patient', $authUser->roles->pluck('name')->toArray())) {
-            $patient = Patient::where('user_id', $authUser->id)->first();
-            if ($patient) {
-                $patientId = $patient->id;
-            }
-        }
 
         $query = Appointment::query()
-            ->with(['patient.patientUser', 'doctor.user']);
+            ->with(['patient.patientUser', 'doctor.user'])
+            ->where('date', '>=', $startDate)
+            ->where('date', '<', $endDate)
+            ->where('status', '!=', Appointment::CANCELLED);
 
-        // Filter by doctor if we have a doctor ID
-        if ($doctorId) {
-            $query->where('doctor_id', $doctorId);
+        if ($authUser->hasRole('doctor')) {
+            $doctor = Doctor::where('user_id', $authUser->id)->first();
+
+            if (!$doctor) {
+                return [];
+            }
+
+            $query->where('doctor_id', $doctor->id);
+        } elseif ($authUser->hasRole('patient')) {
+            $patient = Patient::where('user_id', $authUser->id)->first();
+
+            if (!$patient) {
+                return [];
+            }
+
+            $query->where('patient_id', $patient->id);
         }
 
-        // Filter by patient if we have a patient ID
-        if ($patientId) {
-            $query->where('patient_id', $patientId);
-        }
-
-        return $query->whereBetween('date', [$startDate, $endDate])
-            ->get()
+        return $query->get()
             ->map(function (Appointment $appointment) {
+
+                $date = Carbon::parse($appointment->date)
+                    ->format('Y-m-d');
+
+                $start = Carbon::parse(
+                    trim($date.' '.$appointment->from_time.' '.$appointment->from_time_type)
+                );
+
+                $end = Carbon::parse(
+                    trim($date.' '.$appointment->to_time.' '.$appointment->to_time_type)
+                );
+
                 return [
-                    'id' => $appointment->id,
-                    'title' => $appointment->patient->patientUser->full_name ?? 'Appointment',
-                    'start' => Carbon::createFromFormat(
-                        'Y-m-d g:i A',
-                        $appointment->date.' '.$appointment->from_time.' '.$appointment->from_time_type
-                    )->toIso8601String(),
-                    'end' => Carbon::createFromFormat(
-                        'Y-m-d g:i A',
-                        $appointment->date.' '.$appointment->to_time.' '.$appointment->to_time_type
-                    )->toIso8601String(),
+                    'id' => (string) $appointment->id,
+
+                    'title' => $appointment->patient?->patientUser?->full_name
+                        ?? 'Consulta',
+
+                    'start' => $start->format('Y-m-d\TH:i:s'),
+
+                    'end' => $end->format('Y-m-d\TH:i:s'),
+
+                    'allDay' => false,
+
+                    'display' => 'block',
+
+                    'backgroundColor' => '#2563eb',
+
+                    'borderColor' => '#2563eb',
+
+                    'textColor' => '#ffffff',
                 ];
             })
             ->toArray();

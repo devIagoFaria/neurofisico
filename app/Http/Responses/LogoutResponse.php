@@ -2,14 +2,31 @@
 
 namespace App\Http\Responses;
 
-use App\Models\User;
 use Filament\Auth\Http\Responses\Contracts\LogoutResponse as ContractsLogoutResponse;
-use Filament\Notifications\Notification;
+use Illuminate\Support\Facades\Cookie;
 
 class LogoutResponse implements ContractsLogoutResponse
 {
     public function toResponse($request)
     {
-        return redirect()->route('filament.auth.auth.login');
+        $response = redirect()
+            ->route('filament.auth.auth.login');
+
+        foreach ($request->cookies->keys() as $cookie) {
+            $response->withCookie(
+                Cookie::forget(
+                    $cookie,
+                    config('session.path', '/'),
+                    config('session.domain')
+                )
+            );
+        }
+
+        $response->headers->set(
+            'Clear-Site-Data',
+            '"cookies"'
+        );
+
+        return $response;
     }
 }

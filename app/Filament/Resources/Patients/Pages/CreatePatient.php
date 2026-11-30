@@ -21,8 +21,6 @@ class CreatePatient extends CreateRecord
     protected function afterCreate(): void
     {
         $this->record->assignRole('patient');
-
-        $this->record->sendEmailVerificationNotification();
     }
 
     protected function mutateFormDataBeforeCreate(array $data): array

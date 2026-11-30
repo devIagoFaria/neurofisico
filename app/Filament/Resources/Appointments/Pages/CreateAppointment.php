@@ -32,6 +32,17 @@ class CreateAppointment extends CreateRecord
 
     protected static bool $canCreateAnother = false;
 
+    public function getTitle(): string
+    {
+        return 'Agendar Consulta';
+    }
+
+    protected function getCreateFormAction(): \Filament\Actions\Action
+    {
+        return parent::getCreateFormAction()
+            ->label('Agendar');
+    }
+
     protected function getHeaderActions(): array
     {
         return [
@@ -78,9 +89,9 @@ class CreateAppointment extends CreateRecord
 
         $doctor = Doctor::whereId($input['doctor_id'])->with('user')->first();
         $input['doctor_name'] = $doctor->user->full_name;
-        if ($doctor->user->email_notification) {
-            Mail::to($doctor->user->email)->send(new DoctorAppointmentBookMail($input));
-        }
+        // if ($doctor->user->email_notification) {
+        //     Mail::to($doctor->user->email)->send(new DoctorAppointmentBookMail($input));
+        // }
 
         $doctorNotification = Notification::create([
             'title' => $patient->user->full_name.' '.Notification::APPOINTMENT_CREATE_DOCTOR_MSG.' '.$input['full_time'],

@@ -9,6 +9,7 @@ use Filament\Notifications\Notification;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Features\SupportRedirects\Redirector;
+use App\Filament\Resources\Appointments\AppointmentResource;
 
 class LoginResponse implements ContractsLoginResponse
 {
@@ -28,7 +29,18 @@ class LoginResponse implements ContractsLoginResponse
         }
 
         if ($user) {
+
+            if ($user->hasRole('patient')) {
+                return redirect()->to(
+                    AppointmentResource::getUrl(
+                        'index',
+                        panel: 'patient'
+                    )
+                );
+            }
+
             $loginURL = getDashboardURL() ?? null;
+
             if ($loginURL) {
                 return redirect()->to($loginURL);
             }

@@ -21,7 +21,9 @@ class MonthlyAppointmentsChart extends ApexChartWidget
 
     protected function getOptions(): array
     {
-        $doctor = Auth::user()->doctor;
+        $user = Auth::user();
+        $doctor = $user->doctor;
+        $isAdmin = $user->hasRole('clinic_admin');
 
         $currentYear = Carbon::now()->year;
 
@@ -29,19 +31,33 @@ class MonthlyAppointmentsChart extends ApexChartWidget
         $months = [];
 
         for ($i = 1; $i <= 12; $i++) {
-            $monthName = Carbon::create()
-            ->month($i)
-            ->translatedFormat('M');
+
+            $monthName = Carbon::create($currentYear, $i, 1)
+                ->translatedFormat('M');
+
             $months[] = $monthName;
 
-            if ($doctor) {
-                $count = Appointment::where('doctor_id', $doctor->id)
-                    ->whereYear('created_at', $currentYear)
-                    ->whereMonth('created_at', $i)
+            $query = Appointment::query()
+                ->whereYear('date', $currentYear)
+                ->whereMonth('date', $i)
+                ->where('status', '!=', Appointment::CANCELLED);
+
+            if ($isAdmin) {
+
+                // Administrador: todas as consultas
+                $monthlyCounts[] = $query->count();
+
+            } elseif ($doctor) {
+
+                // Médico: apenas suas consultas
+                $monthlyCounts[] = $query
+                    ->where('doctor_id', $doctor->id)
                     ->count();
-                $monthlyCounts[] = $count;
+
             } else {
+
                 $monthlyCounts[] = 0;
+
             }
         }
 

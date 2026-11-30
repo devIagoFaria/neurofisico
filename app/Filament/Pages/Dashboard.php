@@ -19,6 +19,12 @@ class Dashboard extends BaseDashboard
 
     protected static string|BackedEnum|null $navigationIcon = Phosphor::House;
 
+    public static function canAccess(): bool
+    {
+        return auth()->check()
+            && ! auth()->user()->hasRole('patient');
+    }
+
     public static function getNavigationLabel(): string
     {
         return __('messages.dashboard');

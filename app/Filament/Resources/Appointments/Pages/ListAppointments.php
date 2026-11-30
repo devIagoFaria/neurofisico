@@ -23,7 +23,7 @@ class ListAppointments extends ListRecords
                         ? route('filament.patient.pages.appointment-calendar')
                         : route('filament.admin.pages.appointment-calendar')))
                 ->icon('heroicon-s-calendar'),
-            CreateAction::make(),
+            CreateAction::make()->label('Agendar Consulta'),
         ];
     }
 

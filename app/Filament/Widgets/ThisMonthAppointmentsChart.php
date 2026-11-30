@@ -26,16 +26,13 @@ class ThisMonthAppointmentsChart extends ApexChartWidget
 
     public function getHeading(): string
     {
-        $user = auth()->user();
-        if ($user->hasRole('patient')) {
-            return __('messages.monthly_expense');
-        }
-        return __('Consultas deste mês');
+        return 'Consultas do mês';
     }
 
     protected function getOptions(): array
     {
         $user = auth()->user();
+
         $data = [];
         $labels = [];
 
@@ -43,41 +40,34 @@ class ThisMonthAppointmentsChart extends ApexChartWidget
         $year = $this->filters['year'] ?? Carbon::now()->year;
 
         $dateObj = Carbon::create($year, $month, 1);
+
         $daysInMonth = $dateObj->daysInMonth;
 
-        for ($i = 1; $i <= $daysInMonth; $i++) {
-            $date = Carbon::create($year, $month, $i)->format('Y-m-d');
-            $labels[] = $i . ' ' . $dateObj->format('M');
+        $query = Appointment::query()
+            ->whereYear('date', $year)
+            ->whereMonth('date', $month)
+            ->where('status', '!=', Appointment::CANCELLED);
 
-            if ($user->hasRole('doctor')) {
-                $loggedInDoctor = Doctor::whereUserId($user->id)->first();
-                if ($loggedInDoctor) {
-                    $doctorAppointmentIds = Appointment::where('doctor_id', $loggedInDoctor->id)
-                        ->pluck('appointment_unique_id');
-                    $amount = Transaction::whereIn('appointment_id', $doctorAppointmentIds)
-                        ->whereDate('created_at', $date)
-                        ->whereStatus(Transaction::SUCCESS)
-                        ->sum('amount');
-                } else {
-                    $amount = 0;
-                }
-            } elseif ($user->hasRole('patient')) {
-                $loggedInPatient = $user->patient;
-                if ($loggedInPatient) {
-                    $amount = Transaction::join('appointments', 'transactions.appointment_id', '=', 'appointments.appointment_unique_id')
-                        ->where('appointments.patient_id', $loggedInPatient->id)
-                        ->whereDate('transactions.created_at', $date)
-                        ->where('transactions.status', Transaction::SUCCESS)
-                        ->sum('transactions.amount');
-                } else {
-                    $amount = 0;
-                }
-            } else { // Clinic Admin / Staff
-                $amount = Transaction::whereDate('created_at', $date)
-                    ->whereStatus(Transaction::SUCCESS)
-                    ->sum('amount');
-            }
-            $data[] = (float) $amount;
+        if ($user->hasRole('doctor')) {
+            $query->where('doctor_id', $user->doctor?->id ?? 0);
+        } elseif ($user->hasRole('patient')) {
+            $query->where('patient_id', $user->patient?->id ?? 0);
+        }
+
+        $appointmentsByDate = $query
+            ->selectRaw('DATE(date) as appointment_date, COUNT(*) as total')
+            ->groupByRaw('DATE(date)')
+            ->pluck('total', 'appointment_date');
+
+
+        for ($i = 1; $i <= $daysInMonth; $i++) {
+
+            $date = Carbon::create($year, $month, $i)
+                ->format('Y-m-d');
+
+            $labels[] = $i.' '.$dateObj->translatedFormat('M');
+
+            $data[] = (int) ($appointmentsByDate[$date] ?? 0);
         }
 
         return [
@@ -89,7 +79,7 @@ class ThisMonthAppointmentsChart extends ApexChartWidget
             ],
             'series' => [
                 [
-                    'name' => 'Amount',
+                    'name' => 'Consultas',
                     'data' => $data,
                 ],
             ],
@@ -133,6 +123,10 @@ class ThisMonthAppointmentsChart extends ApexChartWidget
             ],
             'legend' => [
                 'show' => false,
+            ],
+            'yaxis' => [
+                'min' => 0,
+                'decimalsInFloat' => 0,
             ],
         ];
     }

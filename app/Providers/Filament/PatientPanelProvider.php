@@ -36,6 +36,10 @@ class PatientPanelProvider extends PanelProvider
         return $panel
             ->id('patient')
             ->path('patient')
+            ->homeUrl(fn () => AppointmentResource::getUrl(
+                'index',
+                panel: 'patient'
+            ))
             ->spa()
             ->profile(CustomEditProfile::class, isSimple: false)
             ->brandLogo(getAppLogo())

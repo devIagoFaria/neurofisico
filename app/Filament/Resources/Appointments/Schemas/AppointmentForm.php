@@ -68,14 +68,21 @@ class AppointmentForm
                                     ->native(false)
                                     ->live()
                                     ->dehydrated(false)
-                                    ->afterStateUpdated(function (Set $set) {
-                                        $set('service_id', null);
+                                    ->afterStateUpdated(function (Set $set, $state) {
                                         $set('doctor_id', null);
+                                        $set('date', null);
                                         $set('available_slot', null);
                                         $set('from_time', null);
                                         $set('to_time', null);
-                                        $set('charge', null);
-                                        $set('payable_amount', null);
+
+                                        $service = $state
+                                            ? Service::find($state)
+                                            : null;
+
+                                        $charge = $service?->charges;
+
+                                        $set('charge', $charge);
+                                        $set('payable_amount', $charge);
                                     }),
 
                                 Select::make('service_id')
@@ -118,24 +125,59 @@ class AppointmentForm
                                 Select::make('doctor_id')
                                     ->label('Médico:')
                                     ->options(function (Get $get) {
+
                                         $serviceId = $get('service_id');
 
                                         if (! $serviceId) {
                                             return [];
                                         }
 
-                                        $service = Service::with('serviceDoctors.user')
-                                            ->find($serviceId);
+                                        $service = Service::with([
+                                            'serviceDoctors.user',
+                                            'serviceDoctors.doctorSession.sessionWeekDays',
+                                        ])->find($serviceId);
 
                                         if (! $service) {
                                             return [];
                                         }
 
+                                        $weekDays = [
+                                            0 => 'Dom',
+                                            1 => 'Seg',
+                                            2 => 'Ter',
+                                            3 => 'Qua',
+                                            4 => 'Qui',
+                                            5 => 'Sex',
+                                            6 => 'Sáb',
+                                        ];
+
                                         return $service->serviceDoctors
-                                            ->filter(fn ($doctor) => $doctor->user !== null)
-                                            ->mapWithKeys(fn ($doctor) => [
-                                                $doctor->id => $doctor->user->full_name,
-                                            ])
+                                            ->filter(function ($doctor) {
+
+                                                return $doctor->user !== null
+                                                    && $doctor->doctorSession->contains(
+                                                        fn ($session) =>
+                                                            $session->sessionWeekDays->isNotEmpty()
+                                                    );
+                                            })
+                                            ->mapWithKeys(function ($doctor) use ($weekDays) {
+
+                                                $days = $doctor->doctorSession
+                                                    ->flatMap(fn ($session) =>
+                                                        $session->sessionWeekDays
+                                                    )
+                                                    ->pluck('day_of_week')
+                                                    ->map(fn ($day) => (int) $day)
+                                                    ->unique()
+                                                    ->sort()
+                                                    ->map(fn ($day) => $weekDays[$day])
+                                                    ->implode(', ');
+
+                                                return [
+                                                    $doctor->id =>
+                                                        $doctor->user->full_name . ' - ' . $days,
+                                                ];
+                                            })
                                             ->toArray();
                                     })
                                     ->disabled(fn (Get $get) => ! filled($get('service_id')))
@@ -144,22 +186,39 @@ class AppointmentForm
                                     ->native(false)
                                     ->live()
                                     ->afterStateUpdated(function (Set $set) {
+                                        $set('date', null);
                                         $set('available_slot', null);
                                         $set('from_time', null);
                                         $set('to_time', null);
                                     })
                                     ->hidden(fn () => Auth::user()->hasRole('doctor')),
                                 DatePicker::make('date')
-                                    ->label(__('messages.appointment.date') . ':')
-                                    ->placeholder(__('messages.appointment.date'))
+                                    ->label('Data da consulta:')
+                                    ->placeholder('Selecione uma data')
                                     ->required()
                                     ->native(false)
+                                    ->displayFormat('d/m/Y')
                                     ->minDate(today())
+                                    ->maxDate(today()->addDays(90))
+                                    ->disabled(fn (Get $get) =>
+                                        ! filled($get('doctor_id'))
+                                    )
+                                    ->disabledDates(fn (Get $get) =>
+                                        self::getUnavailableDates(
+                                            $get('doctor_id')
+                                        )
+                                    )
+                                    ->helperText(fn (Get $get) =>
+                                        filled($get('doctor_id'))
+                                            ? 'Somente os dias com horários disponíveis podem ser selecionados.'
+                                            : 'Selecione primeiro um médico.'
+                                    )
                                     ->live()
                                     ->afterStateUpdated(function (Set $set) {
                                         $set('available_slot', null);
-                                    })
-                                    ->seconds(false),
+                                        $set('from_time', null);
+                                        $set('to_time', null);
+                                    }),
 
 
                                 Hidden::make('patient_id')
@@ -175,7 +234,11 @@ class AppointmentForm
                                     ->hidden(fn() => isRole('patient')),
 
                                 ToggleButtons::make('available_slot')
-                                    ->label(__('messages.appointment.available_slot') . ':')
+                                    ->label('Horários disponíveis:')
+                                    ->visible(fn (Get $get) =>
+                                        filled($get('doctor_id'))
+                                        && filled($get('date'))
+                                    )
                                     ->options(function (Get $get) {
                                         $doctorId = $get('doctor_id');
                                         $date = $get('date');
@@ -360,6 +423,41 @@ class AppointmentForm
                             ]),
                     ]),
             ]);
+    }
+
+    private static function getUnavailableDates(?int $doctorId): array
+    {
+        if (! $doctorId) {
+            return [];
+        }
+
+        $unavailableDates = [];
+
+        $date = Carbon::today();
+        $endDate = Carbon::today()->addDays(90);
+
+        while ($date->lte($endDate)) {
+
+            $formattedDate = $date->format('Y-m-d');
+
+            $slotsData = self::getAllSlots(
+                $doctorId,
+                $formattedDate
+            );
+
+            $availableSlots = array_diff(
+                $slotsData['all_slots'],
+                $slotsData['booked_slots']
+            );
+
+            if (empty($availableSlots)) {
+                $unavailableDates[] = $formattedDate;
+            }
+
+            $date->addDay();
+        }
+
+        return $unavailableDates;
     }
 
     /**
