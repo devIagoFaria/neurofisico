@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Patients\Pages;
 use App\Filament\Resources\Patients\PatientResource;
 use Filament\Resources\Pages\EditRecord;
 use libphonenumber\PhoneNumberUtil;
+use App\Support\PatientContact;
 
 class EditPatient extends EditRecord
 {
@@ -19,15 +20,7 @@ class EditPatient extends EditRecord
 
     protected function mutateFormDataBeforeSave(array $data): array
     {
-        if (! empty($data['contact'])) {
-            $phoneUtil = PhoneNumberUtil::getInstance();
-            $phone = $phoneUtil->parse($data['contact']);
-
-            $data['region_code'] = (string) $phone->getCountryCode();
-            $data['contact'] = (string) $phone->getNationalNumber();
-        }
-
-        return $data;
+        return PatientContact::normalize($data);
     }
 
     protected function getSavedNotificationTitle(): ?string

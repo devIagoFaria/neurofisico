@@ -28,6 +28,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 use App\Filament\Forms\Components\PhoneInput;
+use App\Support\PatientContact;
 
 class CustomEditProfile extends EditProfile
 {
@@ -65,15 +66,26 @@ class CustomEditProfile extends EditProfile
                                 TextInput::make('email')
                                     ->label(__('messages.user.email') . ':')
                                     ->placeholder(__('messages.user.email'))
-                                    ->required()
-                                    ->dehydrateStateUsing(fn (?string $state): ?string => filled($state) ? strtolower($state) : $state)
+                                    ->required(
+                                        fn (Get $get) =>
+                                            !auth()->user()->hasRole('patient') ||
+                                            blank($get('contact'))
+                                    )
+                                    ->live(onBlur: true)
+                                    ->dehydrateStateUsing(
+                                        fn (?string $state): ?string =>
+                                            filled($state) ? strtolower(trim($state)) : null
+                                    )
                                     ->email()
-                                    ->unique(User::class, 'email', fn($record) => $record),
+                                    ->unique(User::class, 'email', ignoreRecord: true),
 
-                                PhoneInput::make('contact')
-                                    ->label(__('messages.user.contact_number') . ':')
-                                    ->placeholder(__('messages.user.contact_number'))
-                                    ->required(),
+                                (
+                                    auth()->user()->hasRole('patient')
+                                        ? PatientContact::field()
+                                        : PhoneInput::make('contact')
+                                            ->label(__('messages.user.contact_number') . ':')
+                                            ->required()
+                                ),
 
                                 Radio::make('gender')
                                     ->label(__('messages.user.gender') . ':')
@@ -239,10 +251,11 @@ class CustomEditProfile extends EditProfile
 
                 $patient = $user->patient;
 
-                $data['type']  = User::PATIENT;
-                $data['email'] = setEmailLowerCase($data['email']);
+                $data['type'] = User::PATIENT;
 
-                $patient->user()->update(
+                $data = PatientContact::normalize($data);
+
+                $user->update(
                     Arr::except($data, [
                         'address1',
                         'address2',

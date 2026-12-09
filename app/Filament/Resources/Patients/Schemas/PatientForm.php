@@ -20,6 +20,7 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Support\Colors\Color;
+use App\Support\PatientContact;
 use ToneGabes\Filament\Icons\Enums\Phosphor;
 use App\Filament\Forms\Components\PhoneInput;
 use Illuminate\Support\HtmlString;
@@ -61,19 +62,17 @@ class PatientForm
                                 TextInput::make('email')
                                     ->label(__('messages.user.email') . ':')
                                     ->email()
-                                    ->required()
-                                    ->dehydrateStateUsing(fn (?string $state): ?string => filled($state) ? strtolower($state) : $state)
+                                    ->requiredWithout('contact')
+                                    ->live(onBlur: true)
+                                    ->dehydrateStateUsing(
+                                        fn (?string $state): ?string =>
+                                            filled($state) ? strtolower(trim($state)) : null
+                                    )
                                     ->unique(User::class, 'email', ignoreRecord: true)
-                                    ->maxLength(255)
+                                    ->maxLength(191)
                                     ->placeholder(__('messages.user.email')),
 
-                                PhoneInput::make('contact')
-                                    ->formatStateUsing(function ($record) {if (! $record?->contact) {return null;}
-                                        return '+' . $record->region_code . $record->contact;
-                                    })
-                                    ->label(__('messages.user.contact_number') . ':')
-                                    ->placeholder(__('messages.user.contact_number')),
-
+                                PatientContact::field(),
                                 TextInput::make('password')
                                     ->label(new HtmlString(
                                         view('components.help-icon', [

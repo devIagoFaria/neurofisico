@@ -13,19 +13,31 @@ use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Filament\Forms\Components\ViewField;
 use Filament\Notifications\Notification;
+use App\Support\PatientContact;
+use Filament\Forms\Components\TextInput;
+use Filament\Support\RawJs;
 class FilamentLogin extends Login
 {
     protected string $view = 'filament.pages.auth.login';
 
     public ?string $captcha_token = null;
-    
+
     public function form(Schema $schema): Schema
     {
         return $schema
             ->components([
-                $this->getEmailFormComponent()
-                    ->label(__('auth.email'))
-                    ->placeholder(__('auth.login.enter_email')),
+                TextInput::make('email')
+                    ->label('E-mail ou telefone')
+                    ->placeholder('E-mail ou (21) 99999-9999')
+                    ->mask(RawJs::make(<<<'JS'
+                        /^[0-9]+$/.test($input.replace(/[()\s-]/g, ''))
+                            ? '(99) 99999-9999'
+                            : null
+                    JS))
+                    ->required()
+                    ->maxLength(191)
+                    ->autofocus()
+                    ->autocomplete('username'),
                 $this->getPasswordFormComponent()
                     ->label(__('auth.password'))
                     ->placeholder(__('auth.login.enter_password')),
@@ -35,6 +47,30 @@ class FilamentLogin extends Login
                 $this->getRememberFormComponent()
                     ->label(__('auth.remember_me')),
             ]);
+    }
+
+    protected function getCredentialsFromFormData(array $data): array
+    {
+        $identifier = trim($data['email']);
+
+        if (filter_var($identifier, FILTER_VALIDATE_EMAIL)) {
+            return [
+                'email' => strtolower($identifier),
+                'password' => $data['password']
+            ];
+        }
+
+        if (
+            !preg_match('/^[0-9+() -]+$/D', $identifier) ||
+            !($phone = PatientContact::digits($identifier))
+        ) {
+            $this->throwFailureValidationException();
+        }
+
+        return [
+            'patient_login_phone' => '55' . $phone,
+            'password' => $data['password']
+        ];
     }
 
     public function authenticate(): ?LoginResponse
@@ -104,12 +140,13 @@ class FilamentLogin extends Login
 
         if ($user instanceof \App\Models\User) {
 
-            if ($user->email_verified_at === null && getSettingValue('email_verified')) {
+            if (!($user->hasRole('patient') && blank($user->email)) && $user->email_verified_at === null && getSettingValue('email_verified'))
+            {
                 throw \Illuminate\Validation\ValidationException::withMessages([
                     'data.email' => __('auth.flash.email_verify'),
                 ]);
             }
-        
+
             if (! $user->status) {
                 throw \Illuminate\Validation\ValidationException::withMessages([
                     'data.email' => __('auth.flash.status_inactive'),

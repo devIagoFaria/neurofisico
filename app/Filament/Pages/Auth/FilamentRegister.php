@@ -16,6 +16,7 @@ use Filament\Schemas\Schema;
 use Illuminate\Support\HtmlString;
 use Filament\Forms\Components\ViewField;
 use Filament\Notifications\Notification;
+use App\Support\PatientContact;
 
 class FilamentRegister extends Register
 {
@@ -36,9 +37,17 @@ class FilamentRegister extends Register
                     ->placeholder(__('messages.patient.last_name'))
                     ->required()
                     ->maxLength(255),
-                $this->getEmailFormComponent()
+                TextInput::make('email')
+                    ->email()
+                    ->unique(User::class, 'email')
+                    ->maxLength(191)
+                    ->requiredWithout('contact')
+                    ->live(onBlur: true)
                     ->label(__('messages.patient.email'))
                     ->placeholder(__('messages.patient.email'))
+                    ->columnSpanFull(),
+
+                PatientContact::field()
                     ->columnSpanFull(),
                 $this->getPasswordFormComponent()
                     ->label(__('messages.patient.password'))
@@ -101,7 +110,14 @@ class FilamentRegister extends Register
             $data = $this->form->getState();
 
             $data = $this->mutateFormDataBeforeRegister($data);
-            $data['email_verified_at'] = now();
+
+            $data = PatientContact::normalize($data);
+
+            $data['type'] = User::PATIENT;
+
+            $data['email_verified_at'] = $data['email']
+                ? now()
+                : null;
             $user = $this->handleRegistration($data);
 
             $this->form->model($user)->saveRelationships();

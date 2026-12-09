@@ -3,8 +3,8 @@
 namespace App\Filament\Resources\Patients\Pages;
 
 use App\Filament\Resources\Patients\PatientResource;
+use App\Support\PatientContact;
 use Filament\Resources\Pages\CreateRecord;
-use libphonenumber\PhoneNumberUtil;
 
 class CreatePatient extends CreateRecord
 {
@@ -25,15 +25,7 @@ class CreatePatient extends CreateRecord
 
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        if (! empty($data['contact'])) {
-            $phoneUtil = PhoneNumberUtil::getInstance();
-            $phone = $phoneUtil->parse($data['contact']);
-
-            $data['region_code'] = (string) $phone->getCountryCode();
-            $data['contact'] = (string) $phone->getNationalNumber();
-        }
-
-        return $data;
+        return PatientContact::normalize($data);
     }
 
     protected function getCreatedNotificationTitle(): ?string

@@ -17,7 +17,8 @@ class LoginResponse implements ContractsLoginResponse
     {
         $user = getLogInUser();
 
-        if (getSettingValue('email_verified') &&  !$user->email_verified_at) {
+        if ($user && !($user->hasRole('patient') && blank($user->email)) && getSettingValue('email_verified') && !$user->email_verified_at)
+        {
             Auth::logout();
             Notification::make()
                 ->title('Account Inactive')

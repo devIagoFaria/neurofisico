@@ -26,6 +26,8 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
 use Spatie\Permission\Traits\HasRoles;
 use App\Models\Appointment;
 use App\Models\Patient;
+use App\Support\PatientContact;
+use Illuminate\Validation\ValidationException;
 
 /**
  * App\Models\User
@@ -99,6 +101,39 @@ class User extends Authenticatable implements FilamentUser, HasMedia, HasName, H
     use HasFactory, HasRoles, InteractsWithMedia, Notifiable;
 
     protected $table = 'users';
+
+    protected static function booted(): void
+    {
+        static::saving(function (User $user) {
+
+            if (
+                (int) $user->type !== self::PATIENT &&
+                !($user->exists && $user->hasRole('patient'))
+            ) {
+                $user->patient_login_phone = null;
+
+                return;
+            }
+
+            $user->email = filled($user->email)
+                ? strtolower(trim($user->email))
+                : null;
+
+            $phone = (string) $user->region_code === '55'
+                ? PatientContact::digits($user->contact)
+                : null;
+
+            $user->patient_login_phone = $phone
+                ? '55' . $phone
+                : null;
+
+            if (!$user->email && !$phone) {
+                throw ValidationException::withMessages([
+                    'data.email' => 'Informe e-mail ou telefone brasileiro válido.'
+                ]);
+            }
+        });
+    }
 
     /**
      * The attributes that are mass assignable.

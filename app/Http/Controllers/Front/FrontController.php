@@ -27,23 +27,24 @@ class FrontController extends AppBaseController
     /**
      * @return Application|Factory|View
      */
-    public function medical(): \Illuminate\Http\RedirectResponse|\Illuminate\View\View
+    public function medical(): \Illuminate\Http\RedirectResponse
     {
-        return redirect('/login');
+        $user = getLogInUser();
 
-        $doctors = Doctor::with('user', 'specializations')->whereHas('user', function (Builder $query) {
-            $query->where('status', User::ACTIVE);
-        })->latest()->take(10)->get()->pluck('user.full_name', 'id');
-        $heroSlider = Slider::with('media')->wherePageType(Slider::PAGE_HOME)->latest()->first();
-        $frontMedicalServicesArray = Service::with('media')->whereStatus(Service::ACTIVE)->latest()->get()->toArray();
-        $frontMedicalServices = array_chunk($frontMedicalServicesArray, 2);
-        $frontPatientTestimonials = FrontPatientTestimonial::with('media')->latest()->take(6)->get();
-        $aboutExperience = Setting::where('key', 'about_experience')->first();
-        $patients = Patient::get();
+        if (!$user) {
+            return redirect()->route('filament.auth.auth.login');
+        }
 
-        return view('filament.pages.auth.login',
-            compact('doctors', 'heroSlider', 'frontMedicalServices', 'frontPatientTestimonials',
-                'aboutExperience', 'patients'));
+        if ($user->hasRole('patient')) {
+            return redirect()->to(
+                \App\Filament\Resources\Appointments\AppointmentResource::getUrl(
+                    'index',
+                    panel: 'patient'
+                )
+            );
+        }
+
+        return redirect()->to(getDashboardURL());
     }
 
     /**
