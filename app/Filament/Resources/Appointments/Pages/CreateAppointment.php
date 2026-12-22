@@ -25,6 +25,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Stripe\Checkout\Session;
+use App\Services\ScheduleAvailability;
 
 class CreateAppointment extends CreateRecord
 {
@@ -54,56 +55,88 @@ class CreateAppointment extends CreateRecord
     {
         $actualPaymentType = '';
         $input = $data;
-        // try {
+
         DB::beginTransaction();
-        $input['appointment_unique_id'] = strtoupper(Appointment::generateAppointmentUniqueId());
-        $fromTime = explode(' ', $input['from_time']);
-        $toTime = explode(' ', $input['to_time']);
-        $input['from_time'] = $fromTime[0];
-        $input['from_time_type'] = '';
-        $input['to_time'] = $toTime[0];
-        $input['to_time_type'] = '';
-        $input['payment_type'] = Appointment::MANUALLY;
-        $input['payment_method'] = Appointment::MANUALLY;
 
-        $appointment = Appointment::create($input);
-        $patient = Patient::whereId($input['patient_id'])->with('user')->first();
-        $input['patient_name'] = $patient->user->full_name;
-        $input['original_from_time'] = $fromTime[0];
-        $input['original_to_time'] = $toTime[0];
-        $service = Service::whereId($input['service_id'])->first();
-        $input['service'] = $service->name;
+        try {
+            // NOVO: Validar a disponibilidade do médico para o serviço.
+            ScheduleAvailability::assertAvailable(
+                $input,
+                'data.available_slot'
+            );
 
-        // if ($patient->user->email_notification) {
-        //     Mail::to($patient->user->email)->send(new PatientAppointmentBookMail($input));
-        // }
+            $input['appointment_unique_id'] = strtoupper(
+                Appointment::generateAppointmentUniqueId()
+            );
 
-        $input['full_time'] = $input['original_from_time'].'-'.$input['original_to_time'].' '.Carbon::parse($input['date'])->format('jS M, Y');
-        if (! getLogInUser()->hasRole('patient')) {
-            $patientNotification = Notification::create([
-                'title' => Notification::APPOINTMENT_CREATE_PATIENT_MSG.' '.$input['full_time'],
+            $fromTime = explode(' ', $input['from_time']);
+            $toTime = explode(' ', $input['to_time']);
+
+            $input['from_time'] = $fromTime[0];
+            $input['from_time_type'] = '';
+            $input['to_time'] = $toTime[0];
+            $input['to_time_type'] = '';
+            $input['payment_type'] = Appointment::MANUALLY;
+            $input['payment_method'] = Appointment::MANUALLY;
+
+            $appointment = Appointment::create($input);
+
+            $patient = Patient::whereId($input['patient_id'])
+                ->with('user')
+                ->first();
+
+            $input['patient_name'] = $patient->user->full_name;
+            $input['original_from_time'] = $fromTime[0];
+            $input['original_to_time'] = $toTime[0];
+
+            $service = Service::whereId($input['service_id'])->first();
+
+            $input['service'] = $service->name;
+
+            $input['full_time'] = $input['original_from_time']
+                . '-'
+                . $input['original_to_time']
+                . ' '
+                . Carbon::parse($input['date'])->format('jS M, Y');
+
+            if (! getLogInUser()->hasRole('patient')) {
+                Notification::create([
+                    'title' => Notification::APPOINTMENT_CREATE_PATIENT_MSG
+                        . ' '
+                        . $input['full_time'],
+                    'type' => Notification::BOOKED,
+                    'user_id' => $patient->user->id,
+                ]);
+            }
+
+            $doctor = Doctor::whereId($input['doctor_id'])
+                ->with('user')
+                ->first();
+
+            $input['doctor_name'] = $doctor->user->full_name;
+
+            Notification::create([
+                'title' => $patient->user->full_name
+                    . ' '
+                    . Notification::APPOINTMENT_CREATE_DOCTOR_MSG
+                    . ' '
+                    . $input['full_time'],
                 'type' => Notification::BOOKED,
-                'user_id' => $patient->user->id,
+                'user_id' => $doctor->user->id,
             ]);
+
+            DB::commit();
+
+        } catch (\Throwable $exception) {
+            DB::rollBack();
+
+            throw $exception;
         }
-
-        $doctor = Doctor::whereId($input['doctor_id'])->with('user')->first();
-        $input['doctor_name'] = $doctor->user->full_name;
-        // if ($doctor->user->email_notification) {
-        //     Mail::to($doctor->user->email)->send(new DoctorAppointmentBookMail($input));
-        // }
-
-        $doctorNotification = Notification::create([
-            'title' => $patient->user->full_name.' '.Notification::APPOINTMENT_CREATE_DOCTOR_MSG.' '.$input['full_time'],
-            'type' => Notification::BOOKED,
-            'user_id' => $doctor->user->id,
-        ]);
-
-        DB::commit();
 
         try {
             CreateGoogleAppointment::dispatch(true, $appointment->id);
             CreateGoogleAppointment::dispatch(false, $appointment->id);
+
         } catch (Exception $exception) {
             Log::error($exception->getMessage());
         }
@@ -112,13 +145,6 @@ class CreateAppointment extends CreateRecord
         $inputForGateway['payment_type'] = $actualPaymentType;
 
         $this->paymentGateway($appointment, $inputForGateway);
-
-        return $appointment;
-        // } catch (Exception $e) {
-        //     DB::rollBack();
-        //     notify('Something went wrong', $e->getMessage(), 'danger');
-        //     $this->halt();
-        // }
 
         return $appointment;
     }

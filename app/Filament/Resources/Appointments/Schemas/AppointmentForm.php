@@ -22,6 +22,7 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Facades\Auth;
+use App\Services\ScheduleAvailability;
 
 class AppointmentForm
 {
@@ -111,6 +112,7 @@ class AppointmentForm
                                         $set('available_slot', null);
                                         $set('from_time', null);
                                         $set('to_time', null);
+                                        $set('date', null);
 
                                         $service = $state
                                             ? Service::find($state)
@@ -134,7 +136,10 @@ class AppointmentForm
 
                                         $service = Service::with([
                                             'serviceDoctors.user',
-                                            'serviceDoctors.doctorSession.sessionWeekDays',
+
+                                            'serviceDoctors.doctorSession' => fn ($query) =>
+                                                $query->where('service_id', $serviceId)
+                                                    ->with('sessionWeekDays'),
                                         ])->find($serviceId);
 
                                         if (! $service) {
@@ -205,7 +210,8 @@ class AppointmentForm
                                     )
                                     ->disabledDates(fn (Get $get) =>
                                         self::getUnavailableDates(
-                                            $get('doctor_id')
+                                            $get('doctor_id'),
+                                            $get('service_id')
                                         )
                                     )
                                     ->helperText(fn (Get $get) =>
@@ -243,7 +249,11 @@ class AppointmentForm
                                         $doctorId = $get('doctor_id');
                                         $date = $get('date');
 
-                                        $slotsData = self::getAllSlots($doctorId, $date);
+                                        $slotsData = self::getAllSlots(
+                                            $doctorId,
+                                            $date,
+                                            $get('service_id')
+                                        );
 
                                         if (isset($slotsData['is_holiday']) && $slotsData['is_holiday']) {
                                             return [__('messages.appointment.doctor_unavailable') => __('messages.appointment.doctor_unavailable')];
@@ -270,7 +280,11 @@ class AppointmentForm
                                         $doctorId = $get('doctor_id');
                                         $date = $get('date');
 
-                                        $slotsData = self::getAllSlots($doctorId, $date);
+                                        $slotsData = self::getAllSlots(
+                                            $doctorId,
+                                            $date,
+                                            $get('service_id')
+                                        );
 
                                         if (isset($slotsData['is_holiday']) && $slotsData['is_holiday']) {
                                             return [__('messages.appointment.doctor_unavailable') => 'danger'];
@@ -300,7 +314,8 @@ class AppointmentForm
 
                                         $slotsData = self::getAllSlots(
                                             $get('doctor_id'),
-                                            $get('date')
+                                            $get('date'),
+                                            $get('service_id')
                                         );
 
                                         if (isset($slotsData['is_holiday']) && $slotsData['is_holiday']) {
@@ -321,7 +336,8 @@ class AppointmentForm
                                     ->columns(fn (Get $get) => (
                                         count(self::getAllSlots(
                                             $get('doctor_id'),
-                                            $get('date')
+                                            $get('date'),
+                                            $get('service_id')
                                         )['all_slots']) <= 1
                                             ? 1
                                             : [
@@ -345,7 +361,7 @@ class AppointmentForm
                                     })
                                     ->columnSpanFull()
                                     ->extraAttributes(function (Get $get) {
-                                        $slotsData = self::getAllSlots($get('doctor_id'), $get('date'));
+                                        $slotsData = self::getAllSlots($get('doctor_id'), $get('date'), $get('service_id'));
                                         $classes = 'custom-slot-buttons';
                                         if (empty($slotsData['all_slots']) && $get('doctor_id') && $get('date')) {
                                             $classes .= ' full-width-slot';
@@ -425,9 +441,9 @@ class AppointmentForm
             ]);
     }
 
-    private static function getUnavailableDates(?int $doctorId): array
+    private static function getUnavailableDates(?int $doctorId, ?int $serviceId): array
     {
-        if (! $doctorId) {
+        if (! $doctorId || ! $serviceId) {
             return [];
         }
 
@@ -442,7 +458,8 @@ class AppointmentForm
 
             $slotsData = self::getAllSlots(
                 $doctorId,
-                $formattedDate
+                $formattedDate,
+                $serviceId
             );
 
             $availableSlots = array_diff(
@@ -463,128 +480,16 @@ class AppointmentForm
     /**
      * Get all slots (both available and booked) for a doctor on a specific date
      */
-    private static function getAllSlots(?int $doctorId, ?string $date): array
-    {
-        if (! $doctorId || ! $date) {
-            return ['all_slots' => [], 'booked_slots' => []];
-        }
-
-        try {
-            // Parse the date
-            $appointmentDate = Carbon::createFromFormat('Y-m-d', date('Y-m-d', strtotime($date)));
-
-            // Check if doctor is on holiday
-            $isHoliday = \App\Models\DoctorHoliday::where('doctor_id', $doctorId)
-                ->where('date', $appointmentDate->format('Y-m-d'))
-                ->exists();
-
-            if ($isHoliday) {
-                return ['all_slots' => [], 'booked_slots' => [], 'is_holiday' => true];
-            }
-
-            // Check if clinic is closed on this day
-            $clinicSchedule = \App\Models\ClinicSchedule::where('day_of_week', $appointmentDate->dayOfWeek)->exists();
-            if (!$clinicSchedule) {
-                return ['all_slots' => [], 'booked_slots' => [], 'is_clinic_closed' => true];
-            }
-
-            // Get doctor's weekday sessions
-            $doctorWeekDaySessions = WeekDay::whereDayOfWeek($appointmentDate->dayOfWeek)
-                ->whereDoctorId($doctorId)
-                ->with('doctorSession')
-                ->get();
-
-            if ($doctorWeekDaySessions->count() == 0) {
-                return ['all_slots' => [], 'booked_slots' => []];
-            }
-
-            $allSlots = [];
-            $bookedSlots = [];
-
-            // Get booked appointments for this doctor and date
-            $bookedAppointments = Appointment::whereDoctorId($doctorId)
-                ->whereIn('status', [Appointment::BOOKED, Appointment::CHECK_IN, Appointment::CHECK_OUT])
-                ->where('date', $appointmentDate->format('Y-m-d'))
-                ->get();
-
-            foreach ($bookedAppointments as $appointment) {
-                $bookedSlot = $appointment->from_time.' - '.
-                             $appointment->to_time;
-                $bookedSlots[] = $bookedSlot;
-            }
-
-            foreach ($doctorWeekDaySessions as $doctorWeekDaySession) {
-                $doctorSession = $doctorWeekDaySession->doctorSession;
-
-                if (! $doctorSession) {
-                    continue;
-                }
-
-                // Convert 12-hour format to 24-hour format
-                $startTime = date('H:i', strtotime($doctorWeekDaySession->full_start_time));
-                $endTime = date('H:i', strtotime($doctorWeekDaySession->full_end_time));
-
-                // Generate time slots
-                $slots = self::getTimeSlot($doctorSession->session_meeting_time, $startTime, $endTime);
-                $gap = (int) $doctorSession->session_gap;
-
-                $isToday = Carbon::now()->isSameDay($appointmentDate);
-                $currentTime = Carbon::now();
-
-                foreach ($slots as $key => $slot) {
-                    $key--;
-                    if ($key != 0) {
-                        $slotStartTime = date('H:i', strtotime('+'.$gap * $key.' minutes', strtotime($slot[0])));
-                        $slotEndTime = date('H:i', strtotime('+'.$gap * $key.' minutes', strtotime($slot[1])));
-
-                        if (strtotime($doctorWeekDaySession->full_end_time) < strtotime($slotEndTime)) {
-                            break;
-                        }
-
-                        if (strtotime($slotStartTime) < strtotime($slotEndTime)) {
-                            // Check if slot is in the future for today, or any day for other dates
-                            $slotStartCarbon = Carbon::parse($slotStartTime);
-                            $isValidTime = !$isToday || $slotStartCarbon->gt($currentTime);
-
-                            if ($isValidTime) {
-                                $startTimeOrg = Carbon::parse(date('H:i', strtotime($slotStartTime)));
-                                $slotStartTimeCarbon = Carbon::parse(date('H:i', strtotime($startTime)));
-                                $slotEndTimeCarbon = Carbon::parse(date('H:i', strtotime($endTime)));
-
-                                if (! $startTimeOrg->between($slotStartTimeCarbon, $slotEndTimeCarbon)) {
-                                    break;
-                                }
-
-                                if (in_array(($slotStartTime.' - '.$slotEndTime), $allSlots)) {
-                                    break;
-                                }
-
-                                $allSlots[] = $slotStartTime.' - '.$slotEndTime;
-                            }
-                        }
-                    } else {
-                        $slotStartCarbon = Carbon::parse(date('H:i', strtotime($slot[0])));
-                        $isValidTime = !$isToday || $slotStartCarbon->gt($currentTime);
-
-                        if ($isValidTime) {
-                            if (in_array((date('H:i', strtotime($slot[0])).' - '.date('H:i', strtotime($slot[1]))), $allSlots)) {
-                                break;
-                            }
-
-                            $allSlots[] = date('H:i', strtotime($slot[0])).' - '.date('H:i', strtotime($slot[1]));
-                        }
-                    }
-                }
-            }
-
-            return [
-                'all_slots' => $allSlots,
-                'booked_slots' => $bookedSlots,
-            ];
-        } catch (\Exception $e) {
-            // Return empty arrays if there's an error
-            return ['all_slots' => [], 'booked_slots' => []];
-        }
+    private static function getAllSlots(
+        ?int $doctorId,
+        ?string $date,
+        ?int $serviceId
+    ): array {
+        return ScheduleAvailability::getSlots(
+            $doctorId,
+            $date,
+            $serviceId
+        );
     }
 
     /**

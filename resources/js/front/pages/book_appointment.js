@@ -92,11 +92,21 @@ function loadFrontAppointmentData() {
         return false;
     }
 
+    if (
+    !$("#appointmentDoctorId").val() ||
+    !$("#FrontAppointmentServiceId").val() ||
+    !frontSelectedDate
+    ) {
+        renderNoTimeSlotMessage();
+        return;
+    }
+
     $.ajax({
         url: route("doctor-session-time"),
         type: "GET",
         data: {
             adminAppointmentDoctorId: $("#appointmentDoctorId").val(),
+            service_id: $("#FrontAppointmentServiceId").val(),
             date: frontSelectedDate,
             timezone_offset_minutes: frontTimezoneOffsetMinutes,
         },
@@ -313,6 +323,13 @@ listenChange("#appointmentDoctorId", function (e) {
 });
 
 listenChange("#FrontAppointmentServiceId", function () {
+    $("#timeSlot").val("");
+    $("#toTime").val("");
+    renderNoTimeSlotMessage();
+
+    if ($("#templateAppointmentDate").val() && $(this).val()) {
+        $("#templateAppointmentDate").trigger("change");
+    }
     if ($(this).val() == "") {
         $("#payableAmountText").addClass("d-none");
         return;
@@ -528,7 +545,7 @@ listenSubmit("#frontAppointmentBook", function (e) {
                 .hide("slow");
 
             let hasSlotError = errorMsg.indexOf("select appointment time slot") !== -1;
-            let hasPatientError = errorMsg.indexOf("already registered") !== -1 || 
+            let hasPatientError = errorMsg.indexOf("already registered") !== -1 ||
                                   errorMsg.indexOf("registered as a patient") !== -1 ||
                                   errorMsg.indexOf("Email is not registered") !== -1 ||
                                   errorMsg.indexOf("not registered") !== -1 ||

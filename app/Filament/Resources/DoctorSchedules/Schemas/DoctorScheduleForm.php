@@ -18,6 +18,9 @@ use Filament\Schemas\Schema;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\HtmlString;
 use ToneGabes\Filament\Icons\Enums\Phosphor;
+use App\Models\Service;
+use Filament\Schemas\Components\Utilities\Get;
+use Illuminate\Validation\Rule;
 
 class DoctorScheduleForm
 {
@@ -28,25 +31,64 @@ class DoctorScheduleForm
                 Section::make()
                     ->schema([
                         Grid::make()
-                            ->columns(3)
+                            ->columns(4)
                             ->schema([
                                 Select::make('doctor_id')
                                     ->label(__('messages.doctor.doctor') . ':')
-                                    ->options(function () {
-                                        $doctorsWithSessions = DoctorSession::pluck('doctor_id')->toArray();
-
-                                        return Doctor::whereNotIn('id', $doctorsWithSessions)
-                                            ->with('user')
-                                            ->get()
-                                            ->pluck('user.full_name', 'id');
-                                    })
+                                    ->options(fn () => Doctor::with('user')
+                                        ->get()
+                                        ->pluck('user.full_name', 'id'))
                                     ->required()
                                     ->searchable()
                                     ->disabledOn('edit')
                                     ->native(false)
-                                    ->visible(fn() => ! Auth::user()->hasRole('doctor'))
-                                    ->default(fn() => Auth::user()->hasRole('doctor') ? Auth::user()->doctor->id : null)
-                                    ->getOptionLabelUsing(fn($value): string => Doctor::find($value)?->user?->full_name ?? ''),
+                                    ->live()
+                                    ->afterStateUpdated(fn ($set) => $set('service_id', null))
+                                    ->visible(fn () => ! Auth::user()->hasRole('doctor'))
+                                    ->default(fn () => Auth::user()->hasRole('doctor')
+                                        ? Auth::user()->doctor->id
+                                        : null)
+                                    ->getOptionLabelUsing(
+                                        fn ($value) => Doctor::find($value)?->user?->full_name ?? ''
+                                    ),
+
+                                Select::make('service_id')
+                                    ->label('Serviço:')
+                                    ->options(function (Get $get, ?DoctorSession $record) {
+                                        $doctorId = $record?->doctor_id ?? $get('doctor_id');
+
+                                        if (! $doctorId) {
+                                            return [];
+                                        }
+
+                                        $usedServices = DoctorSession::query()
+                                            ->where('doctor_id', $doctorId)
+                                            ->whereNotNull('service_id')
+                                            ->when($record, fn ($query) =>
+                                                $query->where('id', '!=', $record->id)
+                                            )
+                                            ->pluck('service_id');
+
+                                        return Service::query()
+                                            ->whereHas('serviceDoctors', fn ($query) =>
+                                                $query->where('doctors.id', $doctorId)
+                                            )
+                                            ->whereNotIn('id', $usedServices)
+                                            ->orderBy('name')
+                                            ->pluck('name', 'id');
+                                    })
+                                    ->rules(fn (Get $get, ?DoctorSession $record) => [
+                                        Rule::exists('service_doctor', 'service_id')
+                                            ->where('doctor_id', $record?->doctor_id ?? $get('doctor_id')),
+
+                                        Rule::unique('doctor_sessions', 'service_id')
+                                            ->where('doctor_id', $record?->doctor_id ?? $get('doctor_id'))
+                                            ->ignore($record?->id),
+                                    ])
+                                    ->disabled(fn (Get $get) => ! filled($get('doctor_id')))
+                                    ->required()
+                                    ->searchable()
+                                    ->native(false),
 
                                 Select::make('session_gap')
                                     ->label(__('messages.doctor_session.session_gap') . ':')
@@ -180,7 +222,7 @@ class DoctorScheduleForm
                                         TableColumn::make(__('messages.doctor_session.end_time')),
                                     ])
                                     ->columns(1)
-                                    
+
                                     ->defaultItems(0)
                                     ->hintActions([
                                         self::cloneDayAction(
@@ -287,7 +329,7 @@ class DoctorScheduleForm
                                         TableColumn::make(__('messages.doctor_session.end_time')),
                                     ])
                                     ->columns(1)
-                                    
+
                                     ->defaultItems(0)
                                     ->hintActions([
                                         self::cloneDayAction(
@@ -393,7 +435,7 @@ class DoctorScheduleForm
                                         TableColumn::make(__('messages.doctor_session.end_time')),
                                     ])
                                     ->columns(1)
-                                    
+
                                     ->defaultItems(0)
                                     ->hintActions([
                                         self::cloneDayAction(
@@ -500,7 +542,7 @@ class DoctorScheduleForm
                                         TableColumn::make(__('messages.doctor_session.end_time')),
                                     ])
                                     ->columns(1)
-                                    
+
                                     ->defaultItems(0)
                                     ->hintActions([
                                         self::cloneDayAction(
@@ -609,7 +651,7 @@ class DoctorScheduleForm
                                         TableColumn::make(__('messages.doctor_session.end_time')),
                                     ])
                                     ->columns(1)
-                                    
+
                                     ->defaultItems(0)
                                     ->hintActions([
                                         self::cloneDayAction(
@@ -716,7 +758,7 @@ class DoctorScheduleForm
                                         TableColumn::make(__('messages.doctor_session.end_time')),
                                     ])
                                     ->columns(1)
-                                    
+
                                     ->defaultItems(0)
                                     ->hintActions([
                                         self::cloneDayAction(
@@ -823,7 +865,7 @@ class DoctorScheduleForm
                                         TableColumn::make(__('messages.doctor_session.end_time')),
                                     ])
                                     ->columns(1)
-                                    
+
                                     ->defaultItems(0)
                                     ->hintActions([
                                         self::cloneDayAction(

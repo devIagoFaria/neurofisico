@@ -7,6 +7,7 @@ use App\Http\Controllers\GoogleCalendarController;
 use App\Mail\AppointmentBookedMail;
 use App\Mail\DoctorAppointmentBookMail;
 use App\Mail\PatientAppointmentBookMail;
+use App\Services\ScheduleAvailability;
 use App\Models\Appointment;
 use App\Models\Doctor;
 use App\Models\Notification;
@@ -25,6 +26,7 @@ use Illuminate\Support\Str;
 use Stripe\Checkout\Session;
 use Stripe\Exception\ApiErrorException;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
+
 
 /**
  * Class AppointmentRepository
@@ -71,7 +73,7 @@ class AppointmentRepository extends BaseRepository
     {
         try {
             DB::beginTransaction();
-
+            ScheduleAvailability::assertAvailable($input);
             $input['appointment_unique_id'] = strtoupper(Appointment::generateAppointmentUniqueId());
             $fromTime = explode(' ', $input['from_time']);
             $toTime = explode(' ', $input['to_time']);
@@ -138,6 +140,7 @@ class AppointmentRepository extends BaseRepository
     {
         try {
             DB::beginTransaction();
+            ScheduleAvailability::assertAvailable($input);
             $oldUser = User::whereEmail($input['email'])->first();
 
             if (isset($input['is_patient_account']) && $input['is_patient_account'] == 1) {

@@ -49,6 +49,7 @@ class DoctorSession extends Model
      */
     protected $fillable = [
         'doctor_id',
+        'service_id',
         'session_meeting_time',
         'session_gap',
     ];
@@ -57,6 +58,7 @@ class DoctorSession extends Model
         'doctor_id' => 'integer',
         'session_meeting_time' => 'integer',
         'session_gap' => 'string',
+        'service_id' => 'integer'
     ];
 
     const MALE = 1;
@@ -99,6 +101,7 @@ class DoctorSession extends Model
         'doctor_id' => 'required',
         'session_meeting_time' => 'required',
         'session_gap' => 'required',
+        'service_id' => 'required',
     ];
 
     public function sessionWeekDays(): HasMany
@@ -109,5 +112,10 @@ class DoctorSession extends Model
     public function doctor(): BelongsTo
     {
         return $this->belongsTo(Doctor::class);
+    }
+
+    public function service(): BelongsTo
+    {
+        return $this->belongsTo(Service::class, 'service_id');
     }
 }

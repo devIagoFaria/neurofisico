@@ -40,7 +40,9 @@ class MySchedule extends Page implements HasForms
 
     public ?array $data = [];
 
-    public function mount(): void
+    public ?string $selectedSessionId = null;
+
+    public function loadSchedule(): void
     {
         $authUser = Auth::user();
         $formData = [];
@@ -49,7 +51,10 @@ class MySchedule extends Page implements HasForms
             $doctor = $authUser->doctor;
 
             if ($doctor) {
-                $doctorSession = DoctorSession::with('sessionWeekDays')->where('doctor_id', $doctor->id)->first();
+                $doctorSession = DoctorSession::with('sessionWeekDays')
+                    ->where('doctor_id', $doctor->id)
+                    ->whereKey($this->selectedSessionId)
+                    ->first();
 
                 if ($doctorSession) {
                     $formData['doctor_id'] = $doctorSession->doctor_id;
@@ -82,7 +87,7 @@ class MySchedule extends Page implements HasForms
                                 $dayName . '_start_time' => Carbon::parse($slot->start_time)->format('G:i'),
                                 $dayName . '_end_time' => Carbon::parse($slot->end_time)->format('G:i'),
                             ];
-                            
+
                         }
 
                         $formData['available'][$dayName] = !empty($slotData);
@@ -95,6 +100,17 @@ class MySchedule extends Page implements HasForms
         }
 
         $this->form->fill($formData);
+    }
+
+    public function mount(): void
+    {
+        $firstId = array_key_first($this->getScheduleOptions());
+
+        $this->selectedSessionId = $firstId !== null
+            ? (string) $firstId
+            : null;
+
+        $this->loadSchedule();
     }
 
     public function form(Schema $schema): Schema
@@ -491,5 +507,26 @@ class MySchedule extends Page implements HasForms
         data_set($this->data, "available.$day", ! $current);
 
         $this->form->fill($this->data);
+    }
+
+    public function getScheduleOptions(): array
+    {
+        $doctorId = Auth::user()->doctor?->id;
+
+        if (! $doctorId) {
+            return [];
+        }
+
+        return DoctorSession::where('doctor_id', $doctorId)
+            ->whereHas('service')
+            ->with('service')
+            ->get()
+            ->pluck('service.name', 'id')
+            ->toArray();
+    }
+
+    public function updatedSelectedSessionId(): void
+    {
+        $this->loadSchedule();
     }
 }

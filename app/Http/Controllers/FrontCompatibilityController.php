@@ -12,6 +12,8 @@ use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\App;
+use App\Services\ScheduleAvailability;
+use App\Models\DoctorSession;
 
 class FrontCompatibilityController extends AppBaseController
 {
@@ -19,13 +21,22 @@ class FrontCompatibilityController extends AppBaseController
     {
         $doctorId = $request->get('appointmentDoctorId');
 
-        $services = Service::with('serviceDoctors')
-            ->whereHas('serviceDoctors', function ($query) use ($doctorId) {
-                $query->where('doctor_id', $doctorId)->whereStatus(Service::ACTIVE);
-            })
+        $services = Service::query()
+            ->where('status', Service::ACTIVE)
+            ->whereHas('serviceDoctors', fn ($query) =>
+                $query->where('doctors.id', $doctorId)
+            )
+            ->whereIn('id', DoctorSession::query()
+                ->where('doctor_id', $doctorId)
+                ->whereHas('sessionWeekDays')
+                ->select('service_id')
+            )
             ->get();
 
-        return $this->sendResponse($services, __('messages.flash.retrieve'));
+        return $this->sendResponse(
+            $services,
+            __('messages.flash.retrieve')
+        );
     }
 
     public function getCharge(Request $request): JsonResponse
@@ -37,107 +48,44 @@ class FrontCompatibilityController extends AppBaseController
 
     public function getDoctorSession(Request $request): JsonResponse
     {
-        $holidayDate = $request->get('date');
-        $doctorId = $request->get('adminAppointmentDoctorId');
-        $timezoneOffsetMinutes = (int) $request->get('timezone_offset_minutes', 0);
+        $data = $request->validate([
+            'adminAppointmentDoctorId' => 'required|integer|exists:doctors,id',
+            'service_id' => 'required|integer|exists:services,id',
+            'date' => 'required|date_format:Y-m-d',
+        ]);
 
-        $doctorHoliday = DoctorHoliday::where('doctor_id', $doctorId)
-            ->where('date', $holidayDate)
-            ->exists();
+        $slots = ScheduleAvailability::getSlots(
+            (int) $data['adminAppointmentDoctorId'],
+            $data['date'],
+            (int) $data['service_id']
+        );
 
-        if ($doctorHoliday) {
-            return $this->sendError(__('messages.flash.doctor_not_available'));
+        if ($slots['is_holiday'] ?? false) {
+            return $this->sendError(
+                __('messages.flash.doctor_not_available')
+            );
         }
 
-        $timezoneName = timezone_name_from_abbr('', $timezoneOffsetMinutes * 60, false) ?: config('app.timezone');
-        $date = Carbon::createFromFormat('Y-m-d', $request->get('date'));
-
-        $clinicSchedule = \App\Models\ClinicSchedule::where('day_of_week', $date->dayOfWeek)->exists();
-        if (!$clinicSchedule) {
-            return $this->sendError(__('messages.appointment.clinic_closed'));
+        if ($slots['is_clinic_closed'] ?? false) {
+            return $this->sendError(
+                __('messages.appointment.clinic_closed')
+            );
         }
 
-        $doctorWeekDaySessions = WeekDay::whereDayOfWeek($date->dayOfWeek)
-            ->whereDoctorId($doctorId)
-            ->with('doctorSession')
-            ->get();
+        $formatSlot = function (string $slot): string {
+            [$start, $end] = explode(' - ', $slot);
 
-        if ($doctorWeekDaySessions->isEmpty()) {
-            App::setLocale(getLogInUser()?->language ?? $request->session()->get('languageName'));
-
-            return $this->sendError(__('messages.flash.no_available_slots'));
-        }
-
-        $appointments = Appointment::whereDoctorId($doctorId)
-            ->whereIn('status', [Appointment::BOOKED, Appointment::CHECK_IN, Appointment::CHECK_OUT])
-            ->get();
-
-        $bookedSlots = [];
-        $bookingSlots = [];
-
-        foreach ($appointments as $appointment) {
-            if ($appointment->date === $request->get('date')) {
-                $bookedSlots[] = $appointment->from_time . ' ' . $appointment->from_time_type . ' - ' . $appointment->to_time . ' ' . $appointment->to_time_type;
-            }
-        }
-
-        foreach ($doctorWeekDaySessions as $doctorWeekDaySession) {
-            date_default_timezone_set($timezoneName);
-
-            $doctorSession = $doctorWeekDaySession->doctorSession;
-            $startTime = date('H:i', strtotime($doctorWeekDaySession->full_start_time));
-            $endTime = date('H:i', strtotime($doctorWeekDaySession->full_end_time));
-            $slots = $this->getTimeSlot($doctorSession->session_meeting_time, $startTime, $endTime);
-            $gap = $doctorSession->session_gap;
-            $isSameWeekDay = Carbon::now()->dayOfWeek === $date->dayOfWeek && Carbon::now()->isSameDay($date);
-
-            foreach ($slots as $key => $slot) {
-                $key--;
-
-                if ($key !== 0) {
-                    $slotStartTime = date('g:i A', strtotime('+' . $gap * $key . ' minutes', strtotime($slot[0])));
-                    $slotEndTime = date('g:i A', strtotime('+' . $gap * $key . ' minutes', strtotime($slot[1])));
-
-                    if (strtotime($doctorWeekDaySession->full_end_time) < strtotime($slotEndTime)) {
-                        break;
-                    }
-
-                    if (strtotime($slotStartTime) < strtotime($slotEndTime)) {
-                        if (($isSameWeekDay && strtotime($slotStartTime) > strtotime(date('g:i A'))) || ! $isSameWeekDay) {
-                            $startTimeOrg = Carbon::parse(date('g:i A', strtotime($slotStartTime)));
-                            $slotStartTimeCarbon = Carbon::parse(date('g:i A', strtotime($startTime)));
-                            $slotEndTimeCarbon = Carbon::parse(date('g:i A', strtotime($endTime)));
-
-                            if (! $startTimeOrg->between($slotStartTimeCarbon, $slotEndTimeCarbon)) {
-                                break;
-                            }
-
-                            $formattedSlot = $slotStartTime . ' - ' . $slotEndTime;
-
-                            if (in_array($formattedSlot, $bookingSlots, true)) {
-                                break;
-                            }
-
-                            $bookingSlots[] = $formattedSlot;
-                        }
-                    }
-                } else {
-                    if (($isSameWeekDay && strtotime($slot[0]) > strtotime(date('g:i A'))) || ! $isSameWeekDay) {
-                        $formattedSlot = date('g:i A', strtotime($slot[0])) . ' - ' . date('g:i A', strtotime($slot[1]));
-
-                        if (in_array($formattedSlot, $bookingSlots, true)) {
-                            break;
-                        }
-
-                        $bookingSlots[] = $formattedSlot;
-                    }
-                }
-            }
-        }
+            return Carbon::parse($start)->format('g:i A')
+                . ' - '
+                . Carbon::parse($end)->format('g:i A');
+        };
 
         return $this->sendResponse([
-            'bookedSlot' => ! empty($bookedSlots) ? $bookedSlots : null,
-            'slots' => $bookingSlots,
+            'slots' => array_map($formatSlot, $slots['all_slots']),
+
+            'bookedSlot' => empty($slots['booked_slots'])
+                ? null
+                : array_map($formatSlot, $slots['booked_slots']),
         ], __('messages.flash.retrieve'));
     }
 

@@ -30,6 +30,11 @@ class DoctorSchedulesTable
                     ->sortable(['first_name'])
                     ->searchable(['first_name','last_name','email'])
                     ->size('md'),
+                TextColumn::make('service.name')
+                    ->label('Serviço')
+                    ->placeholder('Sem serviço definido')
+                    ->searchable()
+                    ->sortable(),
                 TextColumn::make('created_at')
                     ->label(__('messages.doctor_session.session_time_in_minutes'))
                     ->formatStateUsing(function ($record) {
